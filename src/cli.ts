@@ -5,6 +5,7 @@ import { createFluxerApi, type FluxerApi, type QueryValue } from "./api";
 import type { Channel, Guild, Message, SearchIndexing, SearchResult, User } from "./fluxer-types";
 import { describeChannel, displayName, formatConversations, formatMessages } from "./format";
 import { readSession, type Session } from "./session";
+import skillText from "../skill/SKILL.md" with { type: "text" };
 
 /** The process boundary that `run` reads from and writes to. */
 export interface CliIo {
@@ -24,6 +25,10 @@ export async function run(argv: string[], io: CliIo): Promise<ExitCode> {
   try {
     if (name === "help" || name === "--help" || name === "-h") {
       io.stdout(helpText());
+      return 0;
+    }
+    if (name === "skill") {
+      io.stdout(skillText);
       return 0;
     }
     if (name === undefined) throw new UsageError("no command given");
@@ -241,10 +246,12 @@ function helpText(): string {
     "",
     "Commands:",
     ...commands,
+    "  fluxer-cli skill",
+    "      Print an agent skill file that teaches an agent to use fluxer-cli.",
     "  fluxer-cli help",
     "      Print this help.",
     "",
-    "Every command except help takes --json, which prints Fluxer's JSON response instead of text.",
+    "Every command except skill and help takes --json, which prints Fluxer's JSON response instead of text.",
     "",
     "Environment:",
     "  FLUXER_DESKTOP_STORE  The desktop app's desktop-app-store.sqlite3, when it is not in a default location.",
