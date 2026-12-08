@@ -178,6 +178,25 @@ async function mentions(args: Args, { api, session }: Context): Promise<Output> 
   return { json: messages, text };
 }
 
+async function send(args: Args, { api, io }: Context): Promise<Output> {
+  const [channelArg, ...words] = args.positionals;
+  if (channelArg === undefined) throw new UsageError("expected a channel ID");
+  const channelId = snowflake("The channel ID", channelArg);
+  const replyTo = optionalSnowflake("--reply-to", args.values["reply-to"]);
+  const fromStdin = words.length === 0 || (words.length === 1 && words[0] === "-");
+  const content = (fromStdin ? await io.stdin() : words.join(" ")).trimEnd();
+  if (content.trim() === "") throw new UsageError("the message is empty");
+  // Fluxer returns the first message again when a nonce repeats in the same
+  // channel within 5 minutes, so a retry after a rate limit can't post twice.
+  const body = {
+    content,
+    nonce: crypto.randomUUID().replaceAll("-", ""),
+    ...(replyTo ? { message_reference: { message_id: replyTo } } : {}),
+  };
+  const sent = await api.request<Message>("POST", `/channels/${channelId}/messages`, { body });
+  return { json: sent, text: `Sent message ${sent.id} to channel ${channelId}\n` };
+}
+
 const COMMANDS: Record<string, Command> = {
   whoami: { usage: "", summary: "Show the signed-in account.", options: [], run: whoami },
   conversations: {
@@ -203,6 +222,12 @@ const COMMANDS: Record<string, Command> = {
     summary: "Print recent messages that mention you, newest first.",
     options: ["limit"],
     run: mentions,
+  },
+  send: {
+    usage: "<channel-id> [text…] [--reply-to MESSAGE-ID]",
+    summary: "Send a message as you, at once and with no confirmation. Without text, or with -, reads standard input.",
+    options: ["reply-to"],
+    run: send,
   },
 };
 
