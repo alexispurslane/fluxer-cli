@@ -1,0 +1,13 @@
+{
+  "$schema": "./node_modules/@stryker-mutator/core/schema/stryker-schema.json",
+  "testRunner": "command",
+  "commandRunner": { "command": "bun test" },
+  "coverageAnalysis": "off",
+  "mutate": ["src/**/*.ts", "!src/fluxer-types.ts", "!src/main.ts", "!src/**/*.d.ts"],
+  "ignorePatterns": ["result", "dist", ".tickets"],
+  "reporters": ["clear-text", "progress", "json"],
+  "jsonReporter": { "fileName": "reports/mutation/mutation.json" },
+  "thresholds": { "high": 95, "low": 90, "break": 90 },
+  "concurrency": "50%",
+  "timeoutMS": 5000
+}

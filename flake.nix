@@ -36,6 +36,8 @@
           packages = [
             self.packages.${pkgs.stdenv.hostPlatform.system}.bun-aot
             pkgs.sqlite
+            # StrykerJS (mutation testing, a devDependency) runs on Node.
+            pkgs.nodejs
           ];
         };
       });

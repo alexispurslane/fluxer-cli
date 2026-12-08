@@ -5,9 +5,17 @@
   "type": "module",
   "description": "Read and send Fluxer messages as the user signed in to the Fluxer desktop app",
   "license": "AGPL-3.0-or-later",
-  "bin": { "fluxer-cli": "src/main.ts" },
+  "bin": {
+    "fluxer-cli": "src/main.ts"
+  },
   "scripts": {
     "test": "bun test",
+    "typecheck": "tsc --noEmit -p .",
     "build": "bun compile src/main.ts --outfile dist/fluxer-cli"
+  },
+  "devDependencies": {
+    "@stryker-mutator/core": "^10.1.1",
+    "@types/bun": "^1.4.5",
+    "typescript": "^5"
   }
 }

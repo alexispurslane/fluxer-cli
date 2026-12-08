@@ -61,10 +61,16 @@ fluxer-cli skill | Set-Content ~/.claude/skills/fluxer/SKILL.md
 ## Development
 
 ```powershell
+nix develop --command bun install
 nix develop --command bun test
+nix develop --command bun run typecheck
+nix develop --command node_modules/.bin/stryker run
 nix develop --command bun src/main.ts whoami
 nix build
 ```
+
+- `bun install` fetches the dev tools: TypeScript, the Bun type declarations and StrykerJS. The Nix build doesn't need them.
+- `stryker run` is the mutation test. It runs the whole suite once for each mutant, on half of the CPU cores, and writes `reports/mutation/mutation.json`.
 
 - `nix/bun-aot.nix` pins a Bun canary build, because stable Bun has no `bun compile` yet (2026-12).
 - `nix/fluxer-cli.nix` compiles with the unpatched Bun binary on Linux. A Bun that autoPatchelf patched gives a 163 MB executable, and the unpatched one gives 44 MB. The comment in that file explains why.
