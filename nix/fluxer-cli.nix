@@ -67,6 +67,9 @@ stdenv.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 fluxer-cli $out/bin/fluxer-cli
+    # The agent skill as a skill folder, for configs that link skills from
+    # packages, such as a Home Manager module.
+    install -Dm644 skill/SKILL.md $out/share/fluxer-cli/skills/fluxer/SKILL.md
   ''
   + lib.optionalString isLinux ''
     patchelf --set-interpreter ${dynamicLinker} $out/bin/fluxer-cli
@@ -84,6 +87,8 @@ stdenv.mkDerivation {
   installCheckPhase = ''
     runHook preInstallCheck
     $out/bin/fluxer-cli skill | grep -q '^name: fluxer$'
+    # The installed skill folder holds the same file that the binary prints.
+    $out/bin/fluxer-cli skill | cmp - $out/share/fluxer-cli/skills/fluxer/SKILL.md
     $out/bin/fluxer-cli help | grep -q 'fluxer-cli send'
     status=0
     FLUXER_DESKTOP_STORE=/nonexistent/store.sqlite3 $out/bin/fluxer-cli whoami 2> whoami.err || status=$?

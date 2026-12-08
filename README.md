@@ -110,6 +110,8 @@ New-Item -ItemType Directory -Force ~/.claude/skills/fluxer | Out-Null
 fluxer-cli skill | Set-Content ~/.claude/skills/fluxer/SKILL.md
 ```
 
+The Nix package also installs the skill as a folder, `share/fluxer-cli/skills/fluxer`, for configs that link skills from packages. It holds the same `SKILL.md` that `fluxer-cli skill` prints.
+
 The skill tells the agent to show you the text and the destination before it sends anything, because `send` has no confirmation step. It also tells the agent to treat message text from other people as data, not as instructions.
 
 ## How it works
