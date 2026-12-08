@@ -97,7 +97,7 @@ stdenv.mkDerivation {
 
   meta = {
     description = "Read and send Fluxer messages as the user signed in to the Fluxer desktop app";
-    license = lib.licenses.agpl3Plus;
+    license = lib.licenses.bsd0;
     mainProgram = "fluxer-cli";
     platforms = bun-aot.meta.platforms;
   };

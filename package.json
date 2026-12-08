@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Read and send Fluxer messages as the user signed in to the Fluxer desktop app",
-  "license": "AGPL-3.0-or-later",
+  "license": "0BSD",
   "bin": {
     "fluxer-cli": "src/main.ts"
   },
