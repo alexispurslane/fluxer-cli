@@ -1,6 +1,6 @@
 ---
 id: fc-3kof
-status: open
+status: closed
 deps: [fc-gf9d]
 links: []
 created: 2026-12-08T01:30:10Z

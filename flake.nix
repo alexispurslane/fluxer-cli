@@ -19,11 +19,17 @@
         pkgs:
         let
           bun-aot = pkgs.callPackage ./nix/bun-aot.nix { };
+          fluxer-cli = pkgs.callPackage ./nix/fluxer-cli.nix { inherit bun-aot; };
         in
         {
-          inherit bun-aot;
+          inherit bun-aot fluxer-cli;
+          default = fluxer-cli;
         }
       );
+
+      checks = forAllSystems (pkgs: {
+        fluxer-cli = self.packages.${pkgs.stdenv.hostPlatform.system}.fluxer-cli;
+      });
 
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
