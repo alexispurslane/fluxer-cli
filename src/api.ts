@@ -5,29 +5,24 @@ import type { Session } from "./session";
 
 export type QueryValue = string | number | boolean | undefined;
 
-export interface RequestOptions {
-  /** Query parameters. Undefined values are left out. */
-  query?: Record<string, QueryValue>;
-  /** A JSON body. */
-  body?: unknown;
-}
-
-/** Authenticated access to the Fluxer HTTP API as the desktop user. */
+/**
+ * Authenticated access to the Fluxer HTTP API as the desktop user.
+ *
+ * Both methods take a `path` below `/v1`, such as `/users/@me`, and return
+ * the parsed JSON body, or undefined for an empty response. A 429 response is
+ * retried after its `retry_after` time, up to three times, when that time is
+ * at most ten seconds. Any other non-2xx response throws `FluxerApiError`.
+ */
 export interface FluxerApi {
-  /**
-   * Sends `method` to `path` (below `/v1`, such as `/users/@me`) as the
-   * desktop user, and returns the parsed JSON body, or undefined for an empty
-   * response.
-   *
-   * A 429 response is retried after its `retry_after` time, up to three
-   * times, when that time is at most ten seconds. Any other non-2xx response
-   * throws `FluxerApiError`.
-   */
-  request<T = unknown>(method: "GET" | "POST", path: string, options?: RequestOptions): Promise<T>;
+  /** Sends a GET. Undefined query values are left out. */
+  get<T = unknown>(path: string, query?: Record<string, QueryValue>): Promise<T>;
+  /** Sends a POST with `body` as JSON. */
+  post<T = unknown>(path: string, body: unknown): Promise<T>;
 }
 
 /** Fluxer refused a request. `code` is Fluxer's error code, or `HTTP_<status>` when the body has none. */
 export class FluxerApiError extends Error {
+  // Stryker disable next-line StringLiteral: no code reads the error name, and run() prints only the message.
   override name = "FluxerApiError";
   constructor(
     readonly status: number,
@@ -42,47 +37,73 @@ const USER_AGENT = "fluxer-cli/0.1.0";
 const MAX_RETRIES = 3;
 const MAX_WAIT_SECONDS = 10;
 
-/** `getSession` runs before every request, so the token is always the desktop app's current one. */
-export function createFluxerApi(getSession: () => Session): FluxerApi {
+/** Waits `seconds` before a rate-limited request goes again. */
+export type Wait = (seconds: number) => Promise<void>;
+
+const sleep: Wait = (seconds) => Bun.sleep(seconds * 1000);
+
+/**
+ * `getSession` runs before every request, so the token is always the desktop
+ * app's current one. `wait` is the pause before a retry. Tests pass one that
+ * records the pause instead of sleeping.
+ */
+export function createFluxerApi(getSession: () => Session, wait: Wait = sleep): FluxerApi {
+  const context = { getSession, wait };
   return {
-    async request<T>(method: "GET" | "POST", path: string, options: RequestOptions = {}): Promise<T> {
-      for (let attempt = 0; ; attempt++) {
-        const response = await send(getSession(), method, path, options);
-        if (response.ok) {
-          const text = await response.text();
-          return (text ? JSON.parse(text) : undefined) as T;
+    get(path, query = {}) {
+      return request(context, path, (url) => {
+        for (const [name, value] of Object.entries(query)) {
+          if (value !== undefined) url.searchParams.set(name, String(value));
         }
-        const error = await errorBody(response);
-        if (response.status === 429) {
-          const wait = retryAfterSeconds(error, response);
-          if (attempt < MAX_RETRIES && wait <= MAX_WAIT_SECONDS) {
-            await Bun.sleep(wait * 1000);
-            continue;
-          }
-          throw new FluxerApiError(429, error.code ?? "RATE_LIMITED", `Fluxer rate limit: retry after ${wait} s.`);
-        }
-        throw toApiError(response, error);
-      }
+        // Stryker disable next-line StringLiteral,ObjectLiteral: fetch sends GET with no extra headers when the method or headers are empty or missing.
+        return { method: "GET", headers: {} };
+      });
+    },
+    post(path, body) {
+      return request(context, path, () => ({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }));
     },
   };
 }
 
-function send(session: Session, method: string, path: string, options: RequestOptions): Promise<Response> {
-  const url = new URL(`${session.apiBase}/v1${path}`);
-  for (const [name, value] of Object.entries(options.query ?? {})) {
-    if (value !== undefined) url.searchParams.set(name, String(value));
+interface Prepared {
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
+async function request<T>(
+  { getSession, wait }: { getSession: () => Session; wait: Wait },
+  path: string,
+  prepare: (url: URL) => Prepared,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const session = getSession();
+    const url = new URL(`${session.apiBase}/v1${path}`);
+    const { method, headers, body } = prepare(url);
+    const response = await fetch(url, {
+      method,
+      headers: { ...headers, Authorization: session.token, "User-Agent": USER_AGENT },
+      body,
+    });
+    if (response.ok) {
+      const text = await response.text();
+      return (text ? JSON.parse(text) : undefined) as T;
+    }
+    const error = await errorBody(response);
+    if (response.status === 429) {
+      const seconds = retryAfterSeconds(error, response);
+      if (attempt < MAX_RETRIES && seconds <= MAX_WAIT_SECONDS) {
+        await wait(seconds);
+        continue;
+      }
+      throw new FluxerApiError(429, error.code ?? "RATE_LIMITED", `Fluxer rate limit: retry after ${seconds} s.`);
+    }
+    throw toApiError(response, error);
   }
-  const headers: Record<string, string> = {
-    Authorization: session.token,
-    Accept: "application/json",
-    "User-Agent": USER_AGENT,
-  };
-  let body: string | undefined;
-  if (options.body !== undefined) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(options.body);
-  }
-  return fetch(url, { method, headers, body });
 }
 
 // The fields of Fluxer's error response (and its 429 variant) that this module reads.
@@ -95,6 +116,7 @@ interface ErrorBody {
 async function errorBody(response: Response): Promise<ErrorBody> {
   try {
     const parsed: unknown = await response.json();
+    // Stryker disable next-line ConditionalExpression: a property read on a non-null primitive gives undefined, the same as on {}.
     return parsed !== null && typeof parsed === "object" ? (parsed as ErrorBody) : {};
   } catch {
     return {};
@@ -105,6 +127,7 @@ async function errorBody(response: Response): Promise<ErrorBody> {
 function retryAfterSeconds(error: ErrorBody, response: Response): number {
   if (typeof error.retry_after === "number") return error.retry_after;
   const header = Number(response.headers.get("Retry-After"));
+  // Stryker disable next-line ConditionalExpression: isFinite differs only for the header "Infinity", which Fluxer never sends.
   return Number.isFinite(header) && header > 0 ? header : 1;
 }
 

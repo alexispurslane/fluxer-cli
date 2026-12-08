@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { run } from "../src/cli";
 import { rateLimited } from "./support/fake-fluxer";
 import { message, user } from "./support/fixtures";
+import { randomMessageText, seededRandom } from "./support/random";
 import { type CliHarness, startHarness } from "./support/run-cli";
 
 const ALICE = user("1450000000000000001", "alice", "Alice");
 const CHANNEL = "1450000000000000201";
 const SENT_ID = "1450000000000000777";
+const SEED = 20261207;
 
 let h: CliHarness;
 let sentBodies: { content?: string; nonce?: string; message_reference?: unknown }[];
@@ -95,11 +98,66 @@ describe("send", () => {
     const result = await h.cli(["send", "general", "hi"]);
 
     expect(result.code).toBe(2);
-    expect(result.stderr).toContain("\"general\"");
+    expect(result.stderr).toContain('The channel ID must be a numeric Fluxer ID, not "general"');
     expect(h.fluxer.requests).toHaveLength(0);
   });
 
   test("is listed in help", async () => {
     expect((await h.cli(["help"])).stdout).toContain("fluxer-cli send");
+  });
+
+  test("sends - followed by more words as text, not as a request to read standard input", async () => {
+    const result = await h.cli(["send", CHANNEL, "-", "dash", "list"], "standard input");
+
+    expect(result.code).toBe(0);
+    expect(sentBodies[0]?.content).toBe("- dash list");
+  });
+
+  test("without a channel ID is a usage error", async () => {
+    const result = await h.cli(["send"]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("expected a channel ID");
+    expect(h.fluxer.requests).toHaveLength(0);
+  });
+
+  test("names --reply-to when its ID is bad", async () => {
+    const result = await h.cli(["send", CHANNEL, "hi", "--reply-to", "x"]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("--reply-to must be a numeric Fluxer ID");
+    expect(h.fluxer.requests).toHaveLength(0);
+  });
+
+  // The user chose no confirmation step for send: an agent that runs send
+  // posts at once. A confirmation prompt would have to read standard input.
+  test("posts at once and asks for no confirmation, as the user decided", async () => {
+    let stdout = "";
+    const code = await run(["send", CHANNEL, "on my way"], {
+      env: { FLUXER_DESKTOP_STORE: h.storePath },
+      stdin: () => {
+        throw new Error("send must not read standard input when the text is given");
+      },
+      stdout: (text) => {
+        stdout += text;
+      },
+      stderr: () => {},
+    });
+
+    expect(code).toBe(0);
+    expect(sentBodies).toHaveLength(1);
+    expect(stdout).toBe(`Sent message ${SENT_ID} to channel ${CHANNEL}\n`);
+  });
+
+  test(`sends any text from standard input unchanged apart from trailing whitespace (seed ${SEED})`, async () => {
+    const random = seededRandom(SEED);
+    for (let round = 0; round < 100; round++) {
+      const text = randomMessageText(random);
+
+      const result = await h.cli(["send", CHANNEL], text);
+
+      expect(result.code).toBe(0);
+      expect(sentBodies.at(-1)?.content).toBe(text.trimEnd());
+    }
   });
 });

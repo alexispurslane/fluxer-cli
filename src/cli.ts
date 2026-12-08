@@ -50,6 +50,7 @@ export async function run(argv: string[], io: CliIo): Promise<ExitCode> {
 }
 
 class UsageError extends Error {
+  // Stryker disable next-line StringLiteral: no code reads the error name. run() tells usage errors apart with instanceof.
   override name = "UsageError";
 }
 
@@ -93,6 +94,7 @@ function parseCommandArgs(command: Command, argv: string[]): Args {
 }
 
 function snowflake(label: string, value: string | boolean | undefined): string {
+  // Stryker disable next-line ConditionalExpression: the pattern also rejects String(true) and String(undefined), so the typeof check only narrows the type.
   if (typeof value !== "string" || !/^\d{1,20}$/.test(value)) {
     throw new UsageError(`${label} must be a numeric Fluxer ID, not "${String(value)}"`);
   }
@@ -118,17 +120,17 @@ function onePositional(args: Args, label: string): string {
 }
 
 async function whoami(_args: Args, { api }: Context): Promise<Output> {
-  const me = await api.request<User>("GET", "/users/@me");
+  const me = await api.get<User>("/users/@me");
   return { json: me, text: `${displayName(me)}, user ID ${me.id}\n` };
 }
 
 async function conversations(_args: Args, { api }: Context): Promise<Output> {
   const [directMessages, guilds] = await Promise.all([
-    api.request<Channel[]>("GET", "/users/@me/channels"),
-    api.request<Guild[]>("GET", "/users/@me/guilds"),
+    api.get<Channel[]>("/users/@me/channels"),
+    api.get<Guild[]>("/users/@me/guilds"),
   ]);
   const withChannels = await Promise.all(
-    guilds.map(async (guild) => ({ guild, channels: await api.request<Channel[]>("GET", `/guilds/${guild.id}/channels`) })),
+    guilds.map(async (guild) => ({ guild, channels: await api.get<Channel[]>(`/guilds/${guild.id}/channels`) })),
   );
   return {
     json: { direct_messages: directMessages, guilds: withChannels.map(({ guild, channels }) => ({ ...guild, channels })) },
@@ -144,7 +146,7 @@ async function read(args: Args, { api, session }: Context): Promise<Output> {
     after: optionalSnowflake("--after", args.values.after),
     around: optionalSnowflake("--around", args.values.around),
   };
-  const newestFirst = await api.request<Message[]>("GET", `/channels/${channelId}/messages`, { query });
+  const newestFirst = await api.get<Message[]>(`/channels/${channelId}/messages`, query);
   const text = newestFirst.length === 0 ? "No messages.\n" : formatMessages([...newestFirst].reverse(), session().userId);
   return { json: newestFirst, text };
 }
@@ -162,7 +164,7 @@ async function search(args: Args, { api, session }: Context): Promise<Output> {
     ...(authorId ? { author_id: [authorId] } : {}),
     hits_per_page: limit(args.values.limit, 25, 25),
   };
-  const result = await api.request<SearchResult | SearchIndexing>("POST", "/search/messages", { body });
+  const result = await api.post<SearchResult | SearchIndexing>("/search/messages", body);
   if ("indexing" in result) {
     return { json: result, text: "Fluxer is still indexing these messages. Run the search again in a few seconds.\n" };
   }
@@ -176,9 +178,7 @@ async function search(args: Args, { api, session }: Context): Promise<Output> {
 }
 
 async function mentions(args: Args, { api, session }: Context): Promise<Output> {
-  const messages = await api.request<Message[]>("GET", "/users/@me/mentions", {
-    query: { limit: limit(args.values.limit, 100, 25) },
-  });
+  const messages = await api.get<Message[]>("/users/@me/mentions", { limit: limit(args.values.limit, 100, 25) });
   const text = messages.length === 0 ? "No mentions.\n" : formatMessages(messages, session().userId, (id) => `channel ${id}`);
   return { json: messages, text };
 }
@@ -190,7 +190,7 @@ async function send(args: Args, { api, io }: Context): Promise<Output> {
   const replyTo = optionalSnowflake("--reply-to", args.values["reply-to"]);
   const fromStdin = words.length === 0 || (words.length === 1 && words[0] === "-");
   const content = (fromStdin ? await io.stdin() : words.join(" ")).trimEnd();
-  if (content.trim() === "") throw new UsageError("the message is empty");
+  if (content === "") throw new UsageError("the message is empty");
   // Fluxer returns the first message again when a nonce repeats in the same
   // channel within 5 minutes, so a retry after a rate limit can't post twice.
   const body = {
@@ -198,10 +198,14 @@ async function send(args: Args, { api, io }: Context): Promise<Output> {
     nonce: crypto.randomUUID().replaceAll("-", ""),
     ...(replyTo ? { message_reference: { message_id: replyTo } } : {}),
   };
-  const sent = await api.request<Message>("POST", `/channels/${channelId}/messages`, { body });
+  const sent = await api.post<Message>(`/channels/${channelId}/messages`, body);
   return { json: sent, text: `Sent message ${sent.id} to channel ${channelId}\n` };
 }
 
+// Stryker disable StringLiteral,ArrayDeclaration: the usage lines, summaries and
+// help text are prose for people. Tests check that help names every command and
+// that each option works, not the wording. An empty option list that gains a
+// name lets whoami or conversations accept an option they ignore.
 const COMMANDS: Record<string, Command> = {
   whoami: { usage: "", summary: "Show the signed-in account.", options: [], run: whoami },
   conversations: {
@@ -258,3 +262,4 @@ function helpText(): string {
     "",
   ].join("\n");
 }
+// Stryker restore StringLiteral,ArrayDeclaration

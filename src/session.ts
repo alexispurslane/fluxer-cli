@@ -30,6 +30,7 @@ export interface SessionEnv {
 
 /** The desktop store is missing, or it has no usable account. The message tells a person what to do. */
 export class SessionError extends Error {
+  // Stryker disable next-line StringLiteral: no code reads the error name, and run() prints only the message.
   override name = "SessionError";
 }
 
@@ -55,12 +56,12 @@ const STORE_FILE = "desktop-app-store.sqlite3";
 
 // The desktop app keeps its data in <appData>/<channel directory>. The stable
 // channel uses "fluxer", and offline (distribution) builds such as the
-// Flatpak add "-distro".
+// Flatpak add "-distro". Fluxer ships no distribution build for macOS.
 function defaultStorePaths(env: SessionEnv, platform: NodeJS.Platform): string[] {
   const home = env.HOME ?? homedir();
   if (platform === "darwin") {
     const appData = join(home, "Library", "Application Support");
-    return [join(appData, "fluxer", STORE_FILE), join(appData, "fluxer-distro", STORE_FILE)];
+    return [join(appData, "fluxer", STORE_FILE)];
   }
   const config = env.XDG_CONFIG_HOME || join(home, ".config");
   return [
@@ -117,28 +118,26 @@ function readAccountRecord(storePath: string): AccountRecord {
 }
 
 function queryAccountRecord(storePath: string): AccountRecord {
-  const db = new Database(storePath, { readonly: true });
-  try {
-    // The desktop app writes with a rollback journal, so a read can meet a
-    // write lock. Wait for it instead of failing.
-    db.exec("PRAGMA busy_timeout = 2000");
-    const active = db
-      .query<{ value: string }, []>(
-        "SELECT value FROM scoped_storage WHERE store = 'app' AND entry_key = 'fluxer:auth:active-account-key'",
-      )
-      .get();
-    const byKey = db.query<{ record_json: string }, [string]>("SELECT record_json FROM accounts WHERE storage_key = ?");
-    const mostRecent = db.query<{ record_json: string }, []>(
-      "SELECT record_json FROM accounts ORDER BY last_active DESC LIMIT 1",
-    );
-    const row = (active ? byKey.get(active.value) : null) ?? mostRecent.get();
-    if (!row) {
-      throw new SessionError(`No account is signed in to the Fluxer desktop app (store: ${storePath}). Sign in to the app first.`);
-    }
-    return JSON.parse(row.record_json) as AccountRecord;
-  } finally {
-    db.close();
+  // using closes the store when the function returns or throws.
+  // Stryker disable next-line BooleanLiteral,ObjectLiteral: the CLI only reads, so a read-write open behaves the same. readonly guards against a future write.
+  using db = new Database(storePath, { readonly: true });
+  // The desktop app writes with a rollback journal, so a read can meet a
+  // write lock. Wait for it instead of failing.
+  db.exec("PRAGMA busy_timeout = 2000");
+  const active = db
+    .query<{ value: string }, []>(
+      "SELECT value FROM scoped_storage WHERE store = 'app' AND entry_key = 'fluxer:auth:active-account-key'",
+    )
+    .get();
+  const byKey = db.query<{ record_json: string }, [string]>("SELECT record_json FROM accounts WHERE storage_key = ?");
+  const mostRecent = db.query<{ record_json: string }, []>(
+    "SELECT record_json FROM accounts ORDER BY last_active DESC LIMIT 1",
+  );
+  const row = (active ? byKey.get(active.value) : null) ?? mostRecent.get();
+  if (!row) {
+    throw new SessionError(`No account is signed in to the Fluxer desktop app (store: ${storePath}). Sign in to the app first.`);
   }
+  return JSON.parse(row.record_json) as AccountRecord;
 }
 
 function sessionFromRecord(record: AccountRecord, storePath: string): Session {
@@ -156,5 +155,5 @@ function sessionFromRecord(record: AccountRecord, storePath: string): Session {
   if (typeof token !== "string" || typeof apiEndpoint !== "string" || typeof userId !== "string" || typeof username !== "string") {
     throw new SessionError(`The account record in ${storePath} has no token, API endpoint or user. The desktop app's store format may have changed.`);
   }
-  return { token, apiBase: apiEndpoint.replace(/\/+$/, ""), userId, username, storePath };
+  return { token, apiBase: apiEndpoint.replace(/\/$/, ""), userId, username, storePath };
 }

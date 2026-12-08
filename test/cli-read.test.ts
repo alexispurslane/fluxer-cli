@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { run } from "../src/cli";
 import { attachment, dmChannel, guild, guildChannel, message, user } from "./support/fixtures";
+import { randomMessageText, seededRandom } from "./support/random";
 import { type CliHarness, startHarness } from "./support/run-cli";
 
 const ALICE = user("1450000000000000001", "alice", "Alice");
 const BOB = user("1450000000000000002", "bob", "Bob");
 const CAROL = user("1450000000000000003", "carol");
 const CHANNEL = "1450000000000000201";
+const SEED = 20261207;
 
 let h: CliHarness;
 beforeEach(() => {
@@ -75,6 +77,32 @@ describe("conversations", () => {
     expect(parsed.guilds).toHaveLength(1);
     expect(parsed.guilds[0].name).toBe("Fluxer HQ");
     expect(parsed.guilds[0].channels).toHaveLength(6);
+  });
+
+  test("marks stage channels, which hold messages too", async () => {
+    h.fluxer.route("GET", `/v1/guilds/${GUILD}/channels`, () =>
+      Response.json([guildChannel("1450000000000000208", GUILD, 13, "town-hall", 0)]),
+    );
+
+    const result = await h.cli(["conversations"]);
+
+    expect(result.stdout).toContain("  1450000000000000208  #town-hall (stage)\n");
+  });
+
+  test("keeps Fluxer's order for direct messages with equal last activity", async () => {
+    h.fluxer.route("GET", "/v1/users/@me/channels", () =>
+      Response.json([
+        dmChannel("1450000000000000111", [BOB], null),
+        dmChannel("1450000000000000112", [CAROL], null),
+        dmChannel("1450000000000000113", [BOB, CAROL], null),
+        dmChannel("1450000000000000114", [CAROL, BOB], null),
+      ]),
+    );
+
+    const result = await h.cli(["conversations"]);
+
+    const ids = [...result.stdout.matchAll(/^ {2}(\d+) {2}(?:DM|group)/gm)].map((match) => match[1]);
+    expect(ids).toEqual(["1450000000000000111", "1450000000000000112", "1450000000000000113", "1450000000000000114"]);
   });
 });
 
@@ -170,6 +198,55 @@ describe("read", () => {
 
     expect((await h.cli(["read", CHANNEL])).stdout).toBe("No messages.\n");
   });
+
+  test("shows an attachment whose link has expired", async () => {
+    route([
+      message({
+        id: "1450000000000000304",
+        channel_id: CHANNEL,
+        author: BOB,
+        content: "",
+        timestamp: "2026-12-07T14:08:00+00:00",
+        attachments: [attachment("1450000000000000401", "old.png", null)],
+      }),
+    ]);
+
+    expect((await h.cli(["read", CHANNEL])).stdout).toContain("  attachment: old.png (expired)\n");
+  });
+
+  test("prints a timestamp that it cannot parse exactly as Fluxer sent it", async () => {
+    route([message({ id: "1450000000000000305", channel_id: CHANNEL, author: BOB, content: "hi", timestamp: "sometime" })]);
+
+    expect((await h.cli(["read", CHANNEL])).stdout).toStartWith("[sometime] Bob (@bob) · message 1450000000000000305\n");
+  });
+
+  // Indented text lines can't pass as headers, so a message can't fake another
+  // message, and the text of each message comes back whole.
+  test(`indents every text line of every message (seed ${SEED})`, async () => {
+    const random = seededRandom(SEED);
+    for (let round = 0; round < 40; round++) {
+      const count = 1 + Math.floor(random() * 4);
+      const oldestFirst = Array.from({ length: count }, (_, i) =>
+        message({
+          id: String(1450000000000000600n + BigInt(round * 10 + i)),
+          channel_id: CHANNEL,
+          author: BOB,
+          content: randomMessageText(random),
+          timestamp: "2026-12-07T14:03:00+00:00",
+        }),
+      );
+      route([...oldestFirst].reverse());
+
+      const { stdout } = await h.cli(["read", CHANNEL]);
+
+      const texts: string[][] = [];
+      for (const line of stdout.split("\n").slice(0, -1)) {
+        if (line.startsWith("  ")) texts.at(-1)!.push(line.slice(2));
+        else texts.push([]);
+      }
+      expect(texts.map((lines) => lines.join("\n"))).toEqual(oldestFirst.map((m) => m.content));
+    }
+  });
 });
 
 describe("search", () => {
@@ -254,6 +331,14 @@ describe("search", () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toMatch(/still indexing/i);
   });
+
+  test("joins several words into one search text", async () => {
+    routeSearch(empty);
+
+    await h.cli(["search", "lunch", "plans"]);
+
+    expect((h.fluxer.requests[0]?.body as { content: string }).content).toBe("lunch plans");
+  });
 });
 
 describe("mentions", () => {
@@ -271,6 +356,12 @@ describe("mentions", () => {
       "[2026-12-07 14:03Z] Bob (@bob) · message 1450000000000000301 · in channel 1450000000000000201\n  @alice can you check this?\n",
     );
   });
+
+  test("says so when no message mentions you", async () => {
+    h.fluxer.route("GET", "/v1/users/@me/mentions", () => Response.json([]));
+
+    expect((await h.cli(["mentions"])).stdout).toBe("No mentions.\n");
+  });
 });
 
 describe("usage and errors", () => {
@@ -283,7 +374,9 @@ describe("usage and errors", () => {
   });
 
   test("a --limit outside the allowed range is a usage error", async () => {
-    expect((await h.cli(["read", CHANNEL, "--limit", "101"])).code).toBe(2);
+    const tooMany = await h.cli(["read", CHANNEL, "--limit", "101"]);
+    expect(tooMany.code).toBe(2);
+    expect(tooMany.stderr).toContain("--limit must be a whole number from 1 to 100");
     expect((await h.cli(["read", CHANNEL, "--limit", "0"])).code).toBe(2);
     expect((await h.cli(["search", "x", "--limit", "26"])).code).toBe(2);
     expect(h.fluxer.requests).toHaveLength(0);
@@ -335,5 +428,67 @@ describe("usage and errors", () => {
     for (const command of ["whoami", "conversations", "read", "search", "mentions"]) {
       expect(result.stdout).toContain(`fluxer-cli ${command}`);
     }
+  });
+
+  test.each(["--help", "-h"])("%s prints the same text as help", async (flag) => {
+    const help = await h.cli(["help"]);
+
+    expect(await h.cli([flag])).toEqual(help);
+  });
+
+  test("no command at all is a usage error", async () => {
+    const result = await h.cli([]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("no command given");
+    expect(h.fluxer.requests).toHaveLength(0);
+  });
+
+  test.each(["abc145", "145abc", "1".repeat(21)])("rejects %p as a channel ID", async (id) => {
+    const result = await h.cli(["read", id]);
+
+    expect(result.code).toBe(2);
+    expect(h.fluxer.requests).toHaveLength(0);
+  });
+
+  test("accepts --limit 1, the smallest page", async () => {
+    h.fluxer.route("GET", `/v1/channels/${CHANNEL}/messages`, () => Response.json([]));
+
+    const result = await h.cli(["read", CHANNEL, "--limit", "1"]);
+
+    expect(result.code).toBe(0);
+    expect(h.fluxer.requests[0]?.query.get("limit")).toBe("1");
+  });
+
+  test("read takes exactly one channel ID", async () => {
+    const result = await h.cli(["read", CHANNEL, CHANNEL]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("expected one channel ID");
+    expect(h.fluxer.requests).toHaveLength(0);
+  });
+
+  test("search without text is a usage error and sends nothing", async () => {
+    const result = await h.cli(["search", "--guild", "1450000000000000200"]);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("expected the text to search for");
+    expect(h.fluxer.requests).toHaveLength(0);
+  });
+
+  test.each([
+    [["read", "x"], "The channel ID"],
+    [["read", CHANNEL, "--before", "x"], "--before"],
+    [["read", CHANNEL, "--after", "x"], "--after"],
+    [["read", CHANNEL, "--around", "x"], "--around"],
+    [["search", "lunch", "--guild", "x"], "--guild"],
+    [["search", "lunch", "--channel", "x"], "--channel"],
+    [["search", "lunch", "--author", "x"], "--author"],
+  ])("names the argument that holds a bad ID: %p", async (args, name) => {
+    const result = await h.cli(args);
+
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain(`${name} must be a numeric Fluxer ID`);
+    expect(h.fluxer.requests).toHaveLength(0);
   });
 });

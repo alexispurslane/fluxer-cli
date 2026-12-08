@@ -11,6 +11,7 @@ export function displayName(user: User, selfId?: string): string {
 
 /** A short name for a channel, such as `#general` or `DM with Bob (@bob)`. */
 export function describeChannel(channel: Channel): string {
+  // Stryker disable next-line ArrayDeclaration: Fluxer sends recipients with every DM and group. Only guild channels lack them, and their names do not use recipients.
   const recipients = (channel.recipients ?? []).map((user) => displayName(user)).join(", ");
   switch (channel.type) {
     case ChannelType.DM:
@@ -61,8 +62,9 @@ const MESSAGE_CHANNEL_SUFFIX: Record<number, string> = {
 
 function newestFirst(a: Channel, b: Channel): number {
   const last = (channel: Channel) => (channel.last_message_id ? BigInt(channel.last_message_id) : -1n);
-  const difference = last(b) - last(a);
-  return difference === 0n ? 0 : difference > 0n ? 1 : -1;
+  // Snowflakes need BigInt to compare exactly. Sorting reads only the sign of
+  // the result, and Number() keeps the sign of a BigInt.
+  return Number(last(b) - last(a));
 }
 
 /**

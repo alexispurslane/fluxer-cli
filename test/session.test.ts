@@ -12,6 +12,15 @@ afterEach(() => home.cleanup());
 
 const at = (relative: string) => join(home.path, relative);
 
+function messageOf(action: () => unknown): string {
+  try {
+    action();
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+  throw new Error("expected the action to throw");
+}
+
 describe("readSession", () => {
   test("reads the token, API base, user ID and username of the signed-in desktop account", () => {
     writeStore(at(FLATPAK_STORE), [ALICE], ALICE);
@@ -76,13 +85,18 @@ describe("readSession", () => {
     expect(readSession({ HOME: home.path }, "linux").username).toBe("alice");
   });
 
-  test("uses the store that changed most recently when several installs exist", () => {
+  // The Flatpak store is the first location searched. Both orders matter: a
+  // search that took the first store found would pass the first case only.
+  test.each([
+    { newest: "the first location searched", flatpakSeconds: 2_000_000_000, packageSeconds: 1_000_000_000, user: "alice" },
+    { newest: "a later location", flatpakSeconds: 1_000_000_000, packageSeconds: 2_000_000_000, user: "bob" },
+  ])("uses the store that changed most recently when several installs exist ($newest)", ({ flatpakSeconds, packageSeconds, user }) => {
     writeStore(at(FLATPAK_STORE), [ALICE], ALICE);
     writeStore(at(".config/fluxer/desktop-app-store.sqlite3"), [BOB], BOB);
-    setModified(at(FLATPAK_STORE), 2_000_000_000);
-    setModified(at(".config/fluxer/desktop-app-store.sqlite3"), 1_000_000_000);
+    setModified(at(FLATPAK_STORE), flatpakSeconds);
+    setModified(at(".config/fluxer/desktop-app-store.sqlite3"), packageSeconds);
 
-    expect(readSession({ HOME: home.path }, "linux").username).toBe("alice");
+    expect(readSession({ HOME: home.path }, "linux").username).toBe(user);
   });
 
   test("finds the macOS store under Application Support", () => {
@@ -100,27 +114,53 @@ describe("readSession", () => {
     expect(read).toThrow(at("xdg/fluxer-distro/desktop-app-store.sqlite3"));
   });
 
+  test("puts each searched location on its own line and says how to name the store", () => {
+    const lines = messageOf(() => readSession({ HOME: home.path, XDG_CONFIG_HOME: at("xdg") }, "linux")).split("\n");
+
+    expect(lines[0]).toMatch(/^No Fluxer desktop store found/);
+    expect(lines).toContain(`  ${at(FLATPAK_STORE)}`);
+    expect(lines).toContain(`  ${at("xdg/fluxer/desktop-app-store.sqlite3")}`);
+    expect(lines.at(-1)).toMatch(/set FLUXER_DESKTOP_STORE/);
+  });
+
   test("names the missing file when FLUXER_DESKTOP_STORE points nowhere", () => {
     writeStore(at(FLATPAK_STORE), [ALICE], ALICE);
     const read = () => readSession({ HOME: home.path, FLUXER_DESKTOP_STORE: at("missing.sqlite3") }, "linux");
 
     expect(read).toThrow(SessionError);
     expect(read).toThrow(at("missing.sqlite3"));
+    expect(read).toThrow(/does not exist/);
   });
 
   test("reports that no one is signed in when the store has no accounts", () => {
     writeStore(at(FLATPAK_STORE), []);
 
-    expect(() => readSession({ HOME: home.path }, "linux")).toThrow(/no account is signed in/i);
+    expect(() => readSession({ HOME: home.path }, "linux")).toThrow(/^No account is signed in/);
   });
 
-  test("reports an account record without a token as a changed store format", () => {
+  test.each([
+    ["a token", ["$.token"]],
+    ["a user ID", ["$.userId"]],
+    ["user data", ["$.userData"]],
+    ["a username", ["$.userData.username"]],
+    ["instance data", ["$.instance"]],
+    ["an API endpoint", ["$.instance.apiEndpoint", "$.instance.apiPublicEndpoint"]],
+  ])("reports an account record without %s as a changed store format", (_missing, fields) => {
     writeStore(at(FLATPAK_STORE), [ALICE], ALICE);
     const db = new Database(at(FLATPAK_STORE));
-    db.run("UPDATE accounts SET record_json = json_remove(record_json, '$.token')");
+    db.run(`UPDATE accounts SET record_json = json_remove(record_json, ${fields.map((field) => `'${field}'`).join(", ")})`);
     db.close();
+    const read = () => readSession({ HOME: home.path }, "linux");
 
-    expect(() => readSession({ HOME: home.path }, "linux")).toThrow(/store format may have changed/);
+    expect(read).toThrow(SessionError);
+    expect(read).toThrow(/store format may have changed/);
+  });
+
+  test("removes a trailing slash from the API endpoint, so request paths join cleanly", () => {
+    const slashed = { ...ALICE, apiPublicEndpoint: "https://fluxer.example/api/" };
+    writeStore(at(FLATPAK_STORE), [slashed], slashed);
+
+    expect(readSession({ HOME: home.path }, "linux").apiBase).toBe("https://fluxer.example/api");
   });
 
   test("reports a file that is not a Fluxer desktop store as a session error that names the file", () => {
