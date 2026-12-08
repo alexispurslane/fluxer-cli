@@ -10,6 +10,8 @@ export interface FixtureAccount {
   token: string;
   username: string;
   apiEndpoint: string;
+  /** The public API endpoint. Null leaves the field out, as some records do. */
+  apiPublicEndpoint: string | null;
   /** Milliseconds since the epoch, as the desktop app stores it. */
   lastActive: number;
   isValid?: boolean;
@@ -47,7 +49,7 @@ function recordJson(account: FixtureAccount): string {
     isValid: account.isValid ?? true,
     instance: {
       apiEndpoint: account.apiEndpoint,
-      apiPublicEndpoint: account.apiEndpoint,
+      ...(account.apiPublicEndpoint === null ? {} : { apiPublicEndpoint: account.apiPublicEndpoint }),
       gatewayEndpoint: "wss://gateway.example.test",
       mediaEndpoint: `${origin}/media`,
       staticCdnEndpoint: `${origin}/static`,
@@ -96,6 +98,7 @@ export const ALICE: FixtureAccount = {
   token: "flx_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   username: "alice",
   apiEndpoint: "https://web.fluxer.example/api",
+  apiPublicEndpoint: "https://fluxer.example/api",
   lastActive: 1_796_000_000_000,
 };
 
@@ -104,5 +107,6 @@ export const BOB: FixtureAccount = {
   token: "flx_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   username: "bob",
   apiEndpoint: "https://web.fluxer.example/api",
+  apiPublicEndpoint: "https://fluxer.example/api",
   lastActive: 1_796_500_000_000,
 };

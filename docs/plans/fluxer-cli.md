@@ -18,6 +18,7 @@ These decisions come from the user (2026-12-07):
 - The desktop app (Electron) keeps its accounts in `desktop-app-store.sqlite3` in its user-data directory. Table `accounts` has one row for each account. Column `record_json` holds the session token (`flx_` and 36 characters) in plain text, and the instance endpoints (`instance.apiEndpoint`).
 - Table `scoped_storage` names the active account: the row with `store = 'app'` and `entry_key = 'fluxer:auth:active-account-key'` holds the `storage_key` of that account as a plain string.
 - The user-data directory is `<appData>/<channel directory>`. The channel directory is `fluxer` for the stable channel, with a `-distro` suffix for offline (distribution) builds such as the Flatpak.
+- The record has two API endpoints. `instance.apiEndpoint` is the client API of Fluxer's own apps (`https://web.fluxer.app/api`). `instance.apiPublicEndpoint` is the public API, which Fluxer documents as the endpoint "used by bots and other clients" (`https://fluxer.com/api`). The client API host refuses every non-GET request without the web app's `Origin` header (403 `INVALID_API_ORIGIN`), so the CLI uses the public endpoint and falls back to the client endpoint only when the record has no public one.
 - The HTTP API accepts a session token as a bare `Authorization: <token>` header. OAuth2 has no message scopes, so the session token is the only way to act as the user.
 - A 429 response has `retry_after` (seconds, decimal) in its body and `Retry-After` (whole seconds) as a header.
 - The desktop app opens no local API port.

@@ -11,7 +11,7 @@ import { join } from "node:path";
 export interface Session {
   /** The session token (`flx_…`). The API takes it as a bare `Authorization` header. */
   token: string;
-  /** The instance's API base URL without the `/v1` version prefix, such as `https://web.fluxer.app/api`. */
+  /** The instance's API base URL without the `/v1` version prefix, such as `https://fluxer.com/api` (the public API endpoint). */
   apiBase: string;
   /** The account's user ID (a snowflake, as a decimal string). */
   userId: string;
@@ -101,7 +101,7 @@ interface AccountRecord {
   token?: unknown;
   isValid?: unknown;
   userData?: { username?: unknown };
-  instance?: { apiEndpoint?: unknown };
+  instance?: { apiEndpoint?: unknown; apiPublicEndpoint?: unknown };
 }
 
 function readAccountRecord(storePath: string): AccountRecord {
@@ -135,7 +135,11 @@ function sessionFromRecord(record: AccountRecord, storePath: string): Session {
     throw new SessionError(`The Fluxer desktop app marked the session of ${String(username)} as invalid. Open the app and sign in again.`);
   }
   const token = record.token;
-  const apiEndpoint = record.instance?.apiEndpoint;
+  // Fluxer documents the public API (api_public) as the endpoint "used by bots
+  // and other clients". The client API host of fluxer.com refuses non-GET
+  // requests that lack the web app's Origin header.
+  const publicEndpoint = record.instance?.apiPublicEndpoint;
+  const apiEndpoint = typeof publicEndpoint === "string" ? publicEndpoint : record.instance?.apiEndpoint;
   const userId = record.userId;
   if (typeof token !== "string" || typeof apiEndpoint !== "string" || typeof userId !== "string" || typeof username !== "string") {
     throw new SessionError(`The account record in ${storePath} has no token, API endpoint or user. The desktop app's store format may have changed.`);

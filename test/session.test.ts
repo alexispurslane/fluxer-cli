@@ -19,11 +19,27 @@ describe("readSession", () => {
 
     expect(session).toEqual({
       token: "flx_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      apiBase: "https://web.fluxer.example/api",
+      apiBase: "https://fluxer.example/api",
       userId: "1450000000000000001",
       username: "alice",
       storePath: at(FLATPAK_STORE),
     });
+  });
+
+  // Fluxer documents api_public as the base URL "used by bots and other
+  // clients". Its client API host (api_client) refuses non-GET requests
+  // without the web app's Origin header.
+  test("talks to the instance's public API endpoint, not the endpoint of Fluxer's own apps", () => {
+    writeStore(at(FLATPAK_STORE), [ALICE], ALICE);
+
+    expect(readSession({ HOME: home.path }, "linux").apiBase).toBe("https://fluxer.example/api");
+  });
+
+  test("falls back to the client API endpoint when the record has no public endpoint", () => {
+    const older = { ...ALICE, apiPublicEndpoint: null };
+    writeStore(at(FLATPAK_STORE), [older], older);
+
+    expect(readSession({ HOME: home.path }, "linux").apiBase).toBe("https://web.fluxer.example/api");
   });
 
   test("uses the account that the desktop app marks active, even when another was active more recently", () => {
