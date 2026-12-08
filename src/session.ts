@@ -105,6 +105,18 @@ interface AccountRecord {
 }
 
 function readAccountRecord(storePath: string): AccountRecord {
+  try {
+    return queryAccountRecord(storePath);
+  } catch (error) {
+    if (error instanceof SessionError) throw error;
+    // A file that is not a SQLite database, a store without the expected
+    // tables, or a record that is not JSON.
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new SessionError(`Cannot read the Fluxer desktop store ${storePath}: ${reason}`);
+  }
+}
+
+function queryAccountRecord(storePath: string): AccountRecord {
   const db = new Database(storePath, { readonly: true });
   try {
     // The desktop app writes with a rollback journal, so a read can meet a

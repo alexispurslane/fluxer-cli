@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { readSession, SessionError } from "../src/session";
@@ -111,6 +112,24 @@ describe("readSession", () => {
     writeStore(at(FLATPAK_STORE), []);
 
     expect(() => readSession({ HOME: home.path }, "linux")).toThrow(/no account is signed in/i);
+  });
+
+  test("reports an account record without a token as a changed store format", () => {
+    writeStore(at(FLATPAK_STORE), [ALICE], ALICE);
+    const db = new Database(at(FLATPAK_STORE));
+    db.run("UPDATE accounts SET record_json = json_remove(record_json, '$.token')");
+    db.close();
+
+    expect(() => readSession({ HOME: home.path }, "linux")).toThrow(/store format may have changed/);
+  });
+
+  test("reports a file that is not a Fluxer desktop store as a session error that names the file", () => {
+    const path = at("not-a-store.sqlite3");
+    new Database(path, { create: true }).close();
+    const read = () => readSession({ HOME: home.path, FLUXER_DESKTOP_STORE: path }, "linux");
+
+    expect(read).toThrow(SessionError);
+    expect(read).toThrow(path);
   });
 
   test("asks for a new sign-in when the desktop app marked the session invalid", () => {

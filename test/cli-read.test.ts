@@ -226,6 +226,26 @@ describe("search", () => {
     );
   });
 
+  test("names personal notes, unnamed groups and unknown channels in match headers", async () => {
+    const at = (id: string, channelId: string) =>
+      message({ id, channel_id: channelId, author: ALICE, content: "lunch", timestamp: "2026-12-07T14:03:00+00:00" });
+    routeSearch({
+      messages: [at("1450000000000000303", ALICE.id), at("1450000000000000302", "1450000000000000102"), at("1450000000000000301", "1450000000000000999")],
+      channels: [{ id: ALICE.id, type: 999 }, dmChannel("1450000000000000102", [BOB, CAROL], null)],
+      total: 3,
+      hits_per_page: 25,
+      page: 1,
+    });
+
+    const headers = (await h.cli(["search", "lunch"])).stdout.split("\n").filter((line) => line.startsWith("["));
+
+    expect(headers.map((line) => line.split(" · in ")[1])).toEqual([
+      "personal notes",
+      "group with Bob (@bob), carol (@carol)",
+      "channel 1450000000000000999",
+    ]);
+  });
+
   test("says when Fluxer is still building the search index", async () => {
     routeSearch({ indexing: true });
 

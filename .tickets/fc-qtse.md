@@ -1,6 +1,6 @@
 ---
 id: fc-qtse
-status: open
+status: in_progress
 deps: [fc-3kof]
 links: []
 created: 2026-12-08T01:30:10Z
