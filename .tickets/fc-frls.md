@@ -1,6 +1,6 @@
 ---
 id: fc-frls
-status: open
+status: closed
 deps: [fc-5nfy]
 links: []
 created: 2026-12-08T01:30:10Z
